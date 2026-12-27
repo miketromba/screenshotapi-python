@@ -59,7 +59,7 @@ from screenshotapi import ScreenshotAPI
 client = ScreenshotAPI(
     "sk_live_your_key_here",
     base_url="https://screenshotapi.to",
-    timeout=60.0,
+    timeout=120.0,
 )
 ```
 
@@ -129,7 +129,6 @@ result = client.screenshot(
         "type": "webp",
         "quality": 85,
         "color_scheme": "dark",
-        "wait_until": "networkidle0",
         "wait_for_selector": ".ready",
         "delay": 500,
         "block_ads": True,
@@ -138,7 +137,6 @@ result = client.screenshot(
         "remove_elements": [".newsletter", "#cookie-banner"],
         "css_inject": "body { caret-color: transparent; }",
         "js_inject": "window.scrollTo(0, 0)",
-        "stealth_mode": True,
         "timezone": "America/New_York",
         "locale": "en-US",
         "cache_ttl": 3600,
@@ -149,6 +147,8 @@ result = client.screenshot(
     }
 )
 ```
+
+Left alone, we judge for ourselves when a page has settled. If a page needs more, name an element to wait for with `wait_for_selector`, or add a `delay` in milliseconds.
 
 HTML rendering uses `POST /api/v1/screenshot` automatically:
 
@@ -172,13 +172,13 @@ Supported options:
 | `type` | `type` | `png`, `jpeg`, `webp`, or `pdf` |
 | `quality` | `quality` | JPEG/WebP quality, 1-100 |
 | `color_scheme` | `colorScheme` | `light` or `dark` |
-| `wait_until` | `waitUntil` | `load`, `domcontentloaded`, `networkidle0`, `networkidle2` |
+| `wait_until` | `waitUntil` | What to wait for instead of our own judgment: `load`, `domcontentloaded`, `networkidle0`, or `networkidle2`. For older calls |
 | `wait_for_selector` | `waitForSelector` | CSS selector to wait for |
 | `delay` | `delay` | Extra delay in milliseconds |
 | `block_ads` | `blockAds` | Remove ads before capture |
 | `remove_cookie_banners` | `removeCookieBanners` | Remove common consent banners |
 | `css_inject`, `js_inject` | `cssInject`, `jsInject` | Inject CSS or JavaScript before capture |
-| `stealth_mode` | `stealthMode` | Enable anti-bot fingerprint masking |
+| `stealth_mode` | `stealthMode` | Still accepted for older calls, but does nothing |
 | `device_pixel_ratio` | `devicePixelRatio` | `1`, `2`, or `3` |
 | `timezone`, `locale` | `timezone`, `locale` | Browser emulation settings |
 | `cache_ttl` | `cacheTtl` | Cache identical captures for N seconds |
@@ -213,11 +213,20 @@ except InsufficientCreditsError as exc:
     print(f"No credits remaining. Balance: {exc.balance}")
 except ScreenshotFailedError as exc:
     print(f"Screenshot failed: {exc}")
+    print(exc.fix)
 except NetworkError as exc:
     print(f"Could not reach ScreenshotAPI: {exc}")
 except ScreenshotAPIError as exc:
     print(f"ScreenshotAPI error {exc.status} ({exc.code}): {exc}")
 ```
+
+Beside what they always had, the errors carry what the API's answer says: `api_code` is its own code, `fix` says what to do about it, and `retryable` whether the same call may work later without a change. Each is `None` when the answer doesn't say it.
+
+There are two codes: `code` is the package's own word for the kind of error, such as `screenshot_failed`, and `api_code` is the API's, such as `SCREENSHOT_FAILED`.
+
+A screenshot can take us up to 90 seconds, so the client waits 120 unless you set `timeout`. The wait is for each step of a call (connecting, sending, hearing from us), not for the whole call. If your platform stops your code sooner, set `timeout` below its limit, so that you still get the error.
+
+Each call sends one request and is never repeated by itself. If a call runs out of time or its connection breaks, the screenshot may still have been taken and counted.
 
 ## Examples
 

@@ -18,7 +18,8 @@ from .errors import (
 from .types import ScreenshotMetadata, ScreenshotOptions, ScreenshotResult
 
 DEFAULT_BASE_URL = "https://screenshotapi.to"
-DEFAULT_TIMEOUT = 60.0
+# A picture can take us 90 seconds, so by now the answer is there, whatever it is.
+DEFAULT_TIMEOUT = 120.0
 
 ScreenshotOptionsInput = Union[ScreenshotOptions, Mapping[str, object]]
 
@@ -220,20 +221,28 @@ class ScreenshotAPI:
             )
 
         message = str(body.get("error", body.get("message", "Unknown error")))
+        error: ScreenshotAPIError
 
         if response.status_code == 401:
-            raise AuthenticationError(message)
+            error = AuthenticationError(message)
         elif response.status_code == 402:
-            balance = body.get("balance", body.get("creditBalance", 0))
-            raise InsufficientCreditsError(message, self._int_from_body(balance))
+            balance = body.get("creditBalance", body.get("balance", 0))
+            error = InsufficientCreditsError(message, self._int_from_body(balance))
         elif response.status_code == 403:
-            raise InvalidAPIKeyError(message)
+            error = InvalidAPIKeyError(message)
         elif response.status_code == 500:
-            raise ScreenshotFailedError(
+            error = ScreenshotFailedError(
                 str(body.get("message", body.get("error", "Screenshot failed")))
             )
         else:
-            raise ScreenshotAPIError(message, response.status_code, "unknown_error")
+            error = ScreenshotAPIError(message, response.status_code, "unknown_error")
+
+        api_code, fix = body.get("code"), body.get("fix")
+        retryable = body.get("retryable")
+        error.api_code = api_code if isinstance(api_code, str) else None
+        error.fix = fix if isinstance(fix, str) else None
+        error.retryable = retryable if isinstance(retryable, bool) else None
+        raise error
 
     def screenshot(self, options: ScreenshotOptionsInput) -> ScreenshotResult:
         """Take a screenshot synchronously. Returns image bytes and metadata."""

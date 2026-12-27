@@ -291,6 +291,107 @@ def test_non_json_error_raises_base_error() -> None:
     assert "HTTP 502" in str(exc_info.value)
 
 
+@pytest.mark.parametrize(
+    ("status_code", "body", "error_type", "code", "said"),
+    [
+        (
+            500,
+            {
+                "error": "Screenshot failed",
+                "code": "SCREENSHOT_FAILED",
+                "reason": "words_missing",
+                "message": 'The page never showed "In stock".',
+                "fix": "Check that the address is right.",
+                "retryable": False,
+            },
+            ScreenshotFailedError,
+            "screenshot_failed",
+            ("SCREENSHOT_FAILED", "Check that the address is right.", False),
+        ),
+        (
+            429,
+            {
+                "error": "Too many at once",
+                "code": "TOO_MANY_AT_ONCE",
+                "message": "This account already has 20 screenshots being taken.",
+                "fix": "Wait for some of them to finish.",
+                "retryable": True,
+                "retryAfterSeconds": 5,
+            },
+            ScreenshotAPIError,
+            "unknown_error",
+            ("TOO_MANY_AT_ONCE", "Wait for some of them to finish.", True),
+        ),
+        (
+            402,
+            {"error": "Insufficient quota", "message": "None left."},
+            InsufficientCreditsError,
+            "insufficient_credits",
+            (None, None, None),
+        ),
+        (
+            403,
+            {"error": "No", "code": 7, "fix": None, "retryable": "yes"},
+            InvalidAPIKeyError,
+            "invalid_api_key",
+            (None, None, None),
+        ),
+    ],
+)
+def test_errors_carry_what_the_answer_says(
+    status_code: int,
+    body: dict[str, object],
+    error_type: type[ScreenshotAPIError],
+    code: str,
+    said: tuple[object, object, object],
+) -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return json_error(status_code, body)
+
+    client = client_with_handler(httpx.MockTransport(handler))
+
+    with pytest.raises(error_type) as exc_info:
+        client.screenshot({"url": "https://example.com"})
+
+    error = exc_info.value
+    assert (error.status, error.code) == (status_code, code)
+    assert (error.api_code, error.fix, error.retryable) == said
+
+
+@pytest.mark.parametrize("content", [b"Bad Gateway", b"", b"null", b"[]"])
+def test_answers_that_are_no_json_object_say_nothing_more(content: bytes) -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502, content=content)
+
+    client = client_with_handler(httpx.MockTransport(handler))
+
+    with pytest.raises(ScreenshotAPIError, match="HTTP 502: Bad Gateway") as exc_info:
+        client.screenshot({"url": "https://example.com"})
+
+    error = exc_info.value
+    assert (error.api_code, error.fix, error.retryable) == (None, None, None)
+
+
+@pytest.mark.parametrize(("options", "seconds"), [({}, 120.0), ({"timeout": 5.0}, 5.0)])
+async def test_waits_120_seconds_unless_a_wait_is_set(
+    options: dict[str, float], seconds: float
+) -> None:
+    waits: List[object] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        waits.append(request.extensions["timeout"])
+        return success_response()
+
+    transport = httpx.MockTransport(handler)
+    client = ScreenshotAPI(
+        TEST_KEY, transport=transport, async_transport=transport, **options
+    )
+    client.screenshot({"url": "https://example.com"})
+    await client.async_screenshot({"url": "https://example.com"})
+
+    assert waits == [dict.fromkeys(("connect", "read", "write", "pool"), seconds)] * 2
+
+
 def test_invalid_metadata_headers_default_to_zero() -> None:
     def handler(_request: httpx.Request) -> httpx.Response:
         return success_response(credits_remaining="n/a", duration_ms="slow")
